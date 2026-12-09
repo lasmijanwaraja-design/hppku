@@ -1,0 +1,8 @@
+{
+  "name": "HitungHPP — Kalkulator HPP & Harga Jual UMKM",
+  "description": "Aplikasi kalkulator HPP, master bahan baku, simulasi harga jual & komisi aplikasi, serta target omzet harian untuk pelaku UMKM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
