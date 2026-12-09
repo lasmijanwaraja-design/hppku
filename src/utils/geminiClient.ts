@@ -1,4 +1,9 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import {
+  GenerateContentParameters,
+  GenerateContentResponse,
+  GoogleGenAI,
+  Type,
+} from '@google/genai';
 import {
   INGREDIENT_CATEGORIES,
   IngredientCategory,
@@ -7,7 +12,17 @@ import {
   MenuCategory,
 } from '../types';
 
+const PRIMARY_MODEL = 'gemini-3.8-flash';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const RETRY_DELAY_MS = 1500;
+
 export const USER_GEMINI_KEY_STORAGE = 'user_gemini_api_key';
+
+declare const process: {
+  env: {
+    GEMINI_API_KEY?: string;
+  };
+};
 
 export class MissingApiKeyError extends Error {
   constructor(
@@ -18,12 +33,64 @@ export class MissingApiKeyError extends Error {
   }
 }
 
+class ServerResponseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ServerResponseError';
+  }
+}
+
 export function getSavedUserApiKey(): string {
   try {
     return (localStorage.getItem(USER_GEMINI_KEY_STORAGE) || '').trim();
   } catch {
     return '';
   }
+}
+
+export function getBuildTimeApiKey(): string {
+  let buildEnvKey = '';
+  try {
+    buildEnvKey = (process.env.GEMINI_API_KEY || '').trim();
+  } catch {
+    buildEnvKey = '';
+  }
+
+  if (buildEnvKey && buildEnvKey !== 'MY_GEMINI_API_KEY') {
+    return buildEnvKey;
+  }
+
+  const viteEnvKey =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? ((import.meta.env.VITE_GEMINI_API_KEY as string | undefined) || '').trim()
+      : '';
+  if (viteEnvKey && viteEnvKey !== 'MY_GEMINI_API_KEY') {
+    return viteEnvKey;
+  }
+
+  return '';
+}
+
+export function getApiKeyStatus(): {
+  hasUserKey: boolean;
+  hasBuildKey: boolean;
+  hasAnyKey: boolean;
+  source: 'user' | 'build' | 'none';
+} {
+  const hasUserKey = Boolean(getSavedUserApiKey());
+  const hasBuildKey = Boolean(getBuildTimeApiKey());
+  const source: 'user' | 'build' | 'none' = hasUserKey
+    ? 'user'
+    : hasBuildKey
+      ? 'build'
+      : 'none';
+
+  return {
+    hasUserKey,
+    hasBuildKey,
+    hasAnyKey: hasUserKey || hasBuildKey,
+    source,
+  };
 }
 
 export function saveUserApiKey(key: string): void {
@@ -50,37 +117,109 @@ export function clearUserApiKey(): void {
 /**
  * Prioritas API Key:
  * 1) localStorage.getItem('user_gemini_api_key')
- * 2) import.meta.env.VITE_GEMINI_API_KEY (atau process.env.GEMINI_API_KEY jika disuntik bundler)
+ * 2) Kunci bawaan build (process.env.GEMINI_API_KEY / import.meta.env.VITE_GEMINI_API_KEY)
  */
 export function resolveClientApiKey(): string {
   const userKey = getSavedUserApiKey();
   if (userKey) return userKey;
 
-  const viteEnvKey =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_GEMINI_API_KEY as string | undefined) || ''
-      : '';
-  if (viteEnvKey && viteEnvKey !== 'MY_GEMINI_API_KEY') {
-    return viteEnvKey.trim();
-  }
+  return getBuildTimeApiKey();
+}
 
-  return '';
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isBusyOrRateLimitError(error: unknown): boolean {
+  const raw = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    raw.includes('503') ||
+    raw.includes('429') ||
+    raw.includes('unavailable') ||
+    raw.includes('high demand') ||
+    raw.includes('overloaded') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('too many requests')
+  );
+}
+
+async function generateContentWithRetryAndFallback(
+  ai: GoogleGenAI,
+  buildParams: (model: string) => GenerateContentParameters
+): Promise<GenerateContentResponse> {
+  try {
+    return await ai.models.generateContent(buildParams(PRIMARY_MODEL));
+  } catch (firstErr) {
+    if (!isBusyOrRateLimitError(firstErr)) {
+      throw firstErr;
+    }
+
+    await sleep(RETRY_DELAY_MS);
+
+    try {
+      return await ai.models.generateContent(buildParams(PRIMARY_MODEL));
+    } catch (secondErr) {
+      if (!isBusyOrRateLimitError(secondErr)) {
+        throw secondErr;
+      }
+
+      return await ai.models.generateContent(buildParams(FALLBACK_MODEL));
+    }
+  }
 }
 
 function formatGeminiClientError(error: unknown): Error {
   if (error instanceof MissingApiKeyError) return error;
   const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
 
-  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid') || raw.includes('400')) {
+  if (
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return new Error(
+      'Server AI Google sedang sibuk sementara, silakan tekan coba lagi dalam beberapa detik.'
+    );
+  }
+  if (
+    lower.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('too many requests') ||
+    lower.includes('quota')
+  ) {
+    return new Error(
+      'Batas permintaan AI sementara tercapai. Tunggu beberapa detik lalu tekan coba lagi.'
+    );
+  }
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid argument') ||
+    lower.includes('400')
+  ) {
     return new Error('API Key Gemini tidak valid. Periksa kembali key kamu di tab Pengaturan.');
   }
-  if (raw.includes('403') || raw.includes('PERMISSION_DENIED')) {
-    return new Error('Akses ditolak (403). Pastikan Gemini API Key kamu aktif dan memiliki izin.');
+  if (lower.includes('403') || lower.includes('permission_denied')) {
+    return new Error(
+      'Akses API Key ditolak. Pastikan Gemini API Key kamu aktif dan memiliki izin akses.'
+    );
   }
-  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
-    return new Error('Kuota permintaan AI sedang penuh (429). Tunggu sebentar lalu coba lagi.');
+  if (lower.includes('404') || lower.includes('not_found')) {
+    return new Error(
+      'Layanan model AI sedang tidak tersedia. Silakan coba lagi beberapa saat lagi.'
+    );
   }
-  return new Error(`Gagal memproses permintaan AI: ${raw}`);
+  if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('err_internet')) {
+    return new Error(
+      'Koneksi internet terganggu. Pastikan perangkat terhubung ke internet lalu coba lagi.'
+    );
+  }
+
+  return new Error(
+    'Terjadi kendala sementara saat menghubungi layanan AI. Silakan tekan coba lagi dalam beberapa detik.'
+  );
 }
 
 export async function testGeminiConnection(candidateKey?: string): Promise<string> {
@@ -94,10 +233,10 @@ export async function testGeminiConnection(candidateKey?: string): Promise<strin
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithRetryAndFallback(ai, (model) => ({
+      model,
       contents: 'Balas dengan satu kata saja: OK',
-    });
+    }));
     const text = (response.text || '').trim();
     if (!text) {
       throw new Error('Model tidak mengembalikan respons.');
@@ -149,12 +288,16 @@ export async function scanReceiptWithAi(params: {
         if (response.status === 400 && (data.error || '').includes('GEMINI_API_KEY')) {
           throw new MissingApiKeyError();
         }
-        throw new Error(data.error || 'Gagal membaca struk belanja.');
+        throw new ServerResponseError(
+          data.error || 'Terjadi kendala sementara saat membaca struk belanja. Silakan coba lagi.'
+        );
       }
 
       return data.items || [];
     } catch (err) {
-      if (err instanceof MissingApiKeyError) throw err;
+      if (err instanceof MissingApiKeyError || err instanceof ServerResponseError) {
+        throw err;
+      }
       // Network/404 fallback on static hosting -> prompt user to enter key in Settings
       throw new MissingApiKeyError();
     }
@@ -194,8 +337,8 @@ ${receiptText ? `Teks daftar belanjaan:\n${receiptText}` : 'Ekstrak seluruh baha
     }
     parts.push({ text: prompt });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithRetryAndFallback(ai, (model) => ({
+      model,
       contents: { parts },
       config: {
         responseMimeType: 'application/json',
@@ -221,7 +364,7 @@ ${receiptText ? `Teks daftar belanjaan:\n${receiptText}` : 'Ekstrak seluruh baha
           required: ['items'],
         },
       },
-    });
+    }));
 
     const parsed = JSON.parse((response.text ?? '{"items":[]}').trim()) as {
       items?: Array<{
@@ -308,7 +451,9 @@ export async function suggestRecipeWithAi(params: {
         if (response.status === 400 && (data.error || '').includes('GEMINI_API_KEY')) {
           throw new MissingApiKeyError();
         }
-        throw new Error(data.error || 'Gagal menyusun resep otomatis.');
+        throw new ServerResponseError(
+          data.error || 'Terjadi kendala sementara saat menyusun resep. Silakan coba lagi.'
+        );
       }
 
       return {
@@ -319,7 +464,9 @@ export async function suggestRecipeWithAi(params: {
         items: data.items || [],
       };
     } catch (err) {
-      if (err instanceof MissingApiKeyError) throw err;
+      if (err instanceof MissingApiKeyError || err instanceof ServerResponseError) {
+        throw err;
+      }
       throw new MissingApiKeyError();
     }
   }
@@ -357,8 +504,8 @@ Tugasmu:
 7. Berikan overheadPerPortion (estimasi biaya listrik, gas, air, tenaga kerja per 1 porsi dalam Rp, biasanya 1000-2500).
 8. Berikan suggestedOfflinePrice (harga jual offline yang wajar di kedai kopi/makanan Indonesia dengan Food Cost sehat sekitar 25%-33%).`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateContentWithRetryAndFallback(ai, (model) => ({
+      model,
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -399,7 +546,7 @@ Tugasmu:
           required: ['category', 'portions', 'overheadPerPortion', 'suggestedOfflinePrice', 'items'],
         },
       },
-    });
+    }));
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as {
       category?: string;

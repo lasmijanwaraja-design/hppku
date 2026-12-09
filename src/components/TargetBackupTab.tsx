@@ -17,6 +17,7 @@ import { AppBackupData, Ingredient, Product, isBeverageCategory } from '../types
 import { calculateProductMetrics, formatNumberId, formatRupiah } from '../utils/calculations';
 import {
   clearUserApiKey,
+  getBuildTimeApiKey,
   getSavedUserApiKey,
   saveUserApiKey,
   testGeminiConnection,
@@ -267,13 +268,20 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
     });
   };
 
+  const buildApiKey = getBuildTimeApiKey();
+  const hasBuildKey = Boolean(buildApiKey);
+  const hasSavedKey = Boolean(savedApiKey);
+  const isAiReady = hasSavedKey || hasBuildKey;
+
   const handleDeleteApiKey = () => {
     clearUserApiKey();
     setSavedApiKey('');
     setApiKeyInput('');
     setAiTestResult({
       type: 'success',
-      message: 'API Key telah dihapus dari penyimpanan browser.',
+      message: hasBuildKey
+        ? 'API Key kustom dihapus. AI tetap aktif otomatis menggunakan kunci bawaan sistem.'
+        : 'API Key telah dihapus dari penyimpanan browser.',
     });
   };
 
@@ -281,7 +289,7 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
     setAiTesting(true);
     setAiTestResult(null);
     try {
-      const candidate = apiKeyInput.trim() || savedApiKey;
+      const candidate = apiKeyInput.trim() || savedApiKey || buildApiKey;
       await testGeminiConnection(candidate);
       setAiTestResult({
         type: 'success',
@@ -299,8 +307,6 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
       setAiTesting(false);
     }
   };
-
-  const hasSavedKey = Boolean(savedApiKey);
 
   return (
     <div className="space-y-6">
@@ -720,14 +726,16 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
                 Pengaturan AI (Gemini API Key)
               </h2>
               <p className="text-xs text-slate-500">
-                Diperlukan untuk fitur AI Scan Struk Belanja &amp; AI Asisten Resep di hosting statis.
+                {isAiReady
+                  ? 'Fitur AI Scan Struk Belanja & AI Asisten Resep siap langsung dipakai.'
+                  : 'Diperlukan untuk fitur AI Scan Struk Belanja & AI Asisten Resep di hosting statis.'}
               </p>
             </div>
           </div>
 
           <div
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap self-start sm:self-auto ${
-              hasSavedKey
+              isAiReady
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
@@ -736,6 +744,11 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>AI Aktif (API Key Tersimpan)</span>
+              </>
+            ) : hasBuildKey ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>AI Aktif Otomatis</span>
               </>
             ) : (
               <>
@@ -746,13 +759,27 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
           </div>
         </div>
 
+        {hasBuildKey && !hasSavedKey && (
+          <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span>
+              Kunci AI bawaan sudah aktif otomatis. Kamu bisa langsung memakai{' '}
+              <strong>Tes Koneksi AI</strong>, <strong>AI Scan Struk Belanja</strong>, dan{' '}
+              <strong>AI Asisten Resep</strong> tanpa mengisi kolom di bawah (kolom ini hanya
+              opsional jika ingin mengganti dengan API Key pribadi).
+            </span>
+          </div>
+        )}
+
         <form onSubmit={handleSaveApiKey} className="space-y-3">
           <div>
             <label
               htmlFor="gemini-api-key-input"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              Gemini API Key
+              {hasBuildKey
+                ? 'Gemini API Key Pribadi (Opsional / Cadangan)'
+                : 'Gemini API Key'}
             </label>
             <div className="relative">
               <input
@@ -760,7 +787,11 @@ export const TargetBackupTab: React.FC<TargetBackupTabProps> = ({
                 type={showApiKey ? 'text' : 'password'}
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder="Masukkan Gemini API Key (AIza...)"
+                placeholder={
+                  hasBuildKey
+                    ? 'Opsional: isi jika ingin mengganti key bawaan (AIza...)'
+                    : 'Masukkan Gemini API Key (AIza...)'
+                }
                 autoComplete="off"
                 className="w-full min-h-[46px] rounded-xl border border-slate-200 pl-3.5 pr-12 py-2.5 text-sm font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
               />

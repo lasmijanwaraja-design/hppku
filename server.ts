@@ -3,12 +3,20 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, Type } from '@google/genai';
+import {
+  GenerateContentParameters,
+  GenerateContentResponse,
+  GoogleGenAI,
+  Type,
+} from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const PRIMARY_MODEL = 'gemini-3.8-flash';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const RETRY_DELAY_MS = 1500;
 
 const FNB_CATEGORIES = [
   'Kopi & Bubuk Minuman',
@@ -40,26 +48,81 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isBusyOrRateLimitError(error: unknown): boolean {
+  const raw = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    raw.includes('503') ||
+    raw.includes('429') ||
+    raw.includes('unavailable') ||
+    raw.includes('high demand') ||
+    raw.includes('overloaded') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('too many requests')
+  );
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  buildParams: (model: string) => GenerateContentParameters
+): Promise<GenerateContentResponse> {
+  try {
+    return await ai.models.generateContent(buildParams(PRIMARY_MODEL));
+  } catch (firstErr) {
+    if (!isBusyOrRateLimitError(firstErr)) {
+      throw firstErr;
+    }
+
+    await sleep(RETRY_DELAY_MS);
+
+    try {
+      return await ai.models.generateContent(buildParams(PRIMARY_MODEL));
+    } catch (secondErr) {
+      if (!isBusyOrRateLimitError(secondErr)) {
+        throw secondErr;
+      }
+
+      return await ai.models.generateContent(buildParams(FALLBACK_MODEL));
+    }
+  }
+}
+
 function formatAiError(error: unknown): { status: number; message: string } {
   const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+
   if (raw.includes('GEMINI_API_KEY')) {
     return { status: 400, message: raw };
   }
-  if (raw.includes('403') || raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID')) {
+  if (
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return {
+      status: 503,
+      message: 'Server AI Google sedang sibuk sementara, silakan tekan coba lagi dalam beberapa detik.',
+    };
+  }
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return {
+      status: 429,
+      message: 'Batas permintaan AI sementara tercapai. Tunggu beberapa detik lalu tekan coba lagi.',
+    };
+  }
+  if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid')) {
     return {
       status: 403,
       message: 'API key Gemini tidak valid atau belum memiliki izin. Periksa pengaturan di panel Settings > Secrets.',
     };
   }
-  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
-    return {
-      status: 429,
-      message: 'Kuota permintaan AI sedang penuh. Tunggu beberapa saat lalu coba lagi.',
-    };
-  }
   return {
     status: 500,
-    message: `Gagal memproses permintaan AI: ${raw}`,
+    message: 'Terjadi kendala sementara saat menghubungi layanan AI. Silakan tekan coba lagi dalam beberapa detik.',
   };
 }
 
@@ -117,8 +180,8 @@ ${receiptText ? `Teks daftar belanjaan:\n${receiptText}` : 'Ekstrak seluruh baha
       }
       parts.push({ text: prompt });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, (model) => ({
+        model,
         contents: { parts },
         config: {
           responseMimeType: 'application/json',
@@ -144,7 +207,7 @@ ${receiptText ? `Teks daftar belanjaan:\n${receiptText}` : 'Ekstrak seluruh baha
             required: ['items'],
           },
         },
-      });
+      }));
 
       const parsed = JSON.parse((response.text ?? '{"items":[]}').trim()) as {
         items: Array<{
@@ -225,8 +288,8 @@ Tugasmu:
 7. Berikan overheadPerPortion (estimasi biaya listrik, gas, air, tenaga kerja per 1 porsi dalam Rp, biasanya 1000-2500).
 8. Berikan suggestedOfflinePrice (harga jual offline yang wajar di kedai kopi/makanan Indonesia dengan Food Cost sehat sekitar 25%-33%).`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, (model) => ({
+        model,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -267,7 +330,7 @@ Tugasmu:
             required: ['category', 'portions', 'overheadPerPortion', 'suggestedOfflinePrice', 'items'],
           },
         },
-      });
+      }));
 
       const parsed = JSON.parse((response.text ?? '{}').trim()) as {
         category?: string;
