@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Edit2,
+  KeyRound,
   Loader2,
   Package,
   Plus,
@@ -37,6 +38,7 @@ import {
   formatUnitPrice,
   getIngredientUnitPrice,
 } from '../utils/calculations';
+import { MissingApiKeyError, suggestRecipeWithAi } from '../utils/geminiClient';
 import { CostBreakdownChart } from './CostBreakdownChart';
 
 interface CalculatorTabProps {
@@ -49,6 +51,7 @@ interface CalculatorTabProps {
   onDeleteProduct: (productId: string) => void;
   onAddIngredient: (ingredient: Ingredient) => void;
   onAddManyIngredients: (ingredients: Ingredient[]) => void;
+  onGoToSettings: () => void;
 }
 
 function createEmptyProductDraft(): Product {
@@ -89,6 +92,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   onDeleteProduct,
   onAddIngredient,
   onAddManyIngredients,
+  onGoToSettings,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Semua');
@@ -102,6 +106,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiMissingKey, setAiMissingKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
   // Quick add ingredient modal inside editor
@@ -369,51 +374,27 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
 
   const handleAiSuggestRecipe = async () => {
     if (!draft.name.trim()) {
+      setAiMissingKey(false);
       setAiError('Ketik nama menu terlebih dahulu (contoh: Es Kopi Susu Gula Aren 12 oz).');
       return;
     }
 
     setAiLoading(true);
     setAiError(null);
+    setAiMissingKey(false);
     setAiNotice(null);
 
     try {
-      const response = await fetch('/api/ai/suggest-recipe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productName: draft.name.trim(),
-          portions: draft.portions,
-          existingIngredients: ingredients.map((ing) => ({
-            id: ing.id,
-            name: ing.name,
-            unit: ing.unit,
-            category: ing.category,
-          })),
-        }),
+      const data = await suggestRecipeWithAi({
+        productName: draft.name.trim(),
+        portions: draft.portions,
+        existingIngredients: ingredients.map((ing) => ({
+          id: ing.id,
+          name: ing.name,
+          unit: ing.unit,
+          category: ing.category,
+        })),
       });
-
-      const data = (await response.json()) as {
-        category?: MenuCategory;
-        portions?: number;
-        overheadPerPortion?: number;
-        suggestedOfflinePrice?: number;
-        items?: Array<{
-          matchedIngredientId: string;
-          ingredientName: string;
-          category: IngredientCategory;
-          estimatedBuyPrice: number;
-          estimatedNetContent: number;
-          unit: IngredientUnit;
-          shrinkagePercent?: number;
-          usageAmount: number;
-        }>;
-        error?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menyusun resep otomatis.');
-      }
 
       const newlyCreatedIngredients: Ingredient[] = [];
       const newRawItems: ProductIngredientItem[] = [];
@@ -487,6 +468,9 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
           : 'Resep, takaran es batu, dan kemasan berhasil disusun dari Master Bahan Anda.'
       );
     } catch (err) {
+      if (err instanceof MissingApiKeyError) {
+        setAiMissingKey(true);
+      }
       setAiError(err instanceof Error ? err.message : 'Gagal memanggil AI Asisten Resep.');
     } finally {
       setAiLoading(false);
@@ -652,8 +636,28 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                 )}
 
                 {aiError && (
-                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
-                    {aiError}
+                  <div
+                    className={`p-3 rounded-xl border text-xs space-y-2 ${
+                      aiMissingKey
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      {aiMissingKey && (
+                        <KeyRound className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      )}
+                      <span>{aiError}</span>
+                    </div>
+                    {aiMissingKey && (
+                      <button
+                        type="button"
+                        onClick={onGoToSettings}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#5C3A21] text-white text-xs font-semibold hover:bg-[#4A2C1D] transition"
+                      >
+                        Buka Tab Pengaturan
+                      </button>
+                    )}
                   </div>
                 )}
 

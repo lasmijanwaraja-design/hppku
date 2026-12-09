@@ -23,6 +23,7 @@ interface IngredientsTabProps {
   onAddManyIngredients: (ings: Ingredient[]) => void;
   onUpdateIngredient: (ing: Ingredient) => void;
   onDeleteIngredient: (id: string) => void;
+  onGoToSettings: () => void;
 }
 
 export const IngredientsTab: React.FC<IngredientsTabProps> = ({
@@ -31,6 +32,7 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
   onAddManyIngredients,
   onUpdateIngredient,
   onDeleteIngredient,
+  onGoToSettings,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -499,6 +501,7 @@ export const IngredientsTab: React.FC<IngredientsTabProps> = ({
         isOpen={isScanOpen}
         onClose={() => setIsScanOpen(false)}
         onImportItems={handleImportScanned}
+        onGoToSettings={onGoToSettings}
       />
     </div>
   );

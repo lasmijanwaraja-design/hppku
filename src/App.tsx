@@ -40,8 +40,8 @@ const NAV_ITEMS: Array<{
   },
   {
     key: 'target',
-    label: 'Target & Backup',
-    mobileLabel: 'Target',
+    label: 'Target & Pengaturan',
+    mobileLabel: 'Pengaturan',
     icon: Target,
   },
 ];
@@ -123,6 +123,14 @@ export default function App() {
     setActiveTab(tab);
   };
 
+  const handleGoToAiSettings = () => {
+    setEditingProductId(null);
+    setActiveTab('target');
+    setTimeout(() => {
+      document.getElementById('ai-key-settings')?.scrollIntoView({ behavior: 'smooth' });
+    }, 80);
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
@@ -189,7 +197,7 @@ export default function App() {
           className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <DatabaseBackup className="w-3.5 h-3.5 text-emerald-600" />
-          <span>Backup</span>
+          <span>Pengaturan</span>
         </button>
       </header>
 
@@ -214,6 +222,7 @@ export default function App() {
               onAddManyIngredients={handleAddManyIngredients}
               onUpdateIngredient={handleUpdateIngredient}
               onDeleteIngredient={handleDeleteIngredient}
+              onGoToSettings={handleGoToAiSettings}
             />
           )}
 
@@ -228,6 +237,7 @@ export default function App() {
               onDeleteProduct={handleDeleteProduct}
               onAddIngredient={handleAddIngredient}
               onAddManyIngredients={handleAddManyIngredients}
+              onGoToSettings={handleGoToAiSettings}
             />
           )}
 

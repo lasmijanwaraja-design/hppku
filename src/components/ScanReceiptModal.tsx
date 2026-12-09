@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Camera, Check, FileText, Loader2, Trash2, Upload, X } from 'lucide-react';
+import { Camera, Check, FileText, KeyRound, Loader2, Trash2, Upload, X } from 'lucide-react';
 import {
   INGREDIENT_CATEGORIES,
   INGREDIENT_UNITS,
@@ -7,6 +7,7 @@ import {
   IngredientUnit,
 } from '../types';
 import { formatUnitPrice } from '../utils/calculations';
+import { MissingApiKeyError, scanReceiptWithAi } from '../utils/geminiClient';
 
 export interface ScannedIngredientDraft {
   tempId: string;
@@ -23,12 +24,14 @@ interface ScanReceiptModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImportItems: (items: Omit<ScannedIngredientDraft, 'tempId' | 'selected'>[]) => void;
+  onGoToSettings: () => void;
 }
 
 export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   isOpen,
   onClose,
   onImportItems,
+  onGoToSettings,
 }) => {
   const [mode, setMode] = useState<'image' | 'text'>('image');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -37,6 +40,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   const [receiptText, setReceiptText] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isMissingKey, setIsMissingKey] = useState(false);
   const [drafts, setDrafts] = useState<ScannedIngredientDraft[]>([]);
 
   if (!isOpen) return null;
@@ -61,40 +65,21 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
   const handleAnalyze = async () => {
     setError(null);
+    setIsMissingKey(false);
     setLoading(true);
     try {
-      const response = await fetch('/api/ai/scan-receipt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          mode === 'image' ? { imageBase64, mimeType: imageMimeType } : { receiptText }
-        ),
-      });
+      const items = await scanReceiptWithAi(
+        mode === 'image' ? { imageBase64, mimeType: imageMimeType } : { receiptText }
+      );
 
-      const data = (await response.json()) as {
-        items?: Array<{
-          name: string;
-          category: IngredientCategory;
-          buyPrice: number;
-          netContent: number;
-          unit: IngredientUnit;
-          shrinkagePercent?: number;
-        }>;
-        error?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal membaca struk belanja.');
-      }
-
-      if (!data.items || data.items.length === 0) {
+      if (!items || items.length === 0) {
         setError(
           'Tidak ditemukan item bahan pada struk atau teks tersebut. Coba foto lebih jelas atau tempel teksnya.'
         );
         setDrafts([]);
       } else {
         setDrafts(
-          data.items.map((item, idx) => ({
+          items.map((item, idx) => ({
             tempId: `scan-${Date.now()}-${idx}`,
             selected: true,
             name: item.name,
@@ -108,6 +93,9 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
         );
       }
     } catch (err) {
+      if (err instanceof MissingApiKeyError) {
+        setIsMissingKey(true);
+      }
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses struk.');
     } finally {
       setLoading(false);
@@ -281,8 +269,29 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
           )}
 
           {error && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm text-rose-700">
-              {error}
+            <div
+              className={`p-3.5 rounded-xl border text-xs sm:text-sm space-y-2.5 ${
+                isMissingKey
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {isMissingKey && <KeyRound className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />}
+                <span>{error}</span>
+              </div>
+              {isMissingKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onGoToSettings();
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#5C3A21] text-white text-xs font-semibold hover:bg-[#4A2C1D] transition"
+                >
+                  Buka Tab Pengaturan
+                </button>
+              )}
             </div>
           )}
 
