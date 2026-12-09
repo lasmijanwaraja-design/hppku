@@ -66,3 +66,59 @@ input[type="range"].emerald-slider::-moz-range-thumb {
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
   cursor: pointer;
 }
+
+@media print {
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+
+  body.printing-hpp-card > *:not(#hpp-print-portal),
+  body:has(#hpp-print-portal) > *:not(#hpp-print-portal) {
+    display: none !important;
+  }
+
+  #hpp-print-portal {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: flex-start !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  #hpp-print-portal .hpp-print-dialog {
+    position: static !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    max-height: none !important;
+    overflow: visible !important;
+    width: auto !important;
+    max-width: none !important;
+    border-radius: 0 !important;
+  }
+
+  #hpp-print-portal .hpp-print-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  #hpp-print-portal .hpp-no-print {
+    display: none !important;
+  }
+
+  #hpp-receipt-card {
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

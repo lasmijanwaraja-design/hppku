@@ -10,6 +10,7 @@ import {
   Package,
   Plus,
   Search,
+  Share2,
   Snowflake,
   Sparkles,
   Store,
@@ -40,6 +41,7 @@ import {
 } from '../utils/calculations';
 import { MissingApiKeyError, suggestRecipeWithAi } from '../utils/geminiClient';
 import { CostBreakdownChart } from './CostBreakdownChart';
+import { HppCardModal } from './HppCardModal';
 
 interface CalculatorTabProps {
   ingredients: Ingredient[];
@@ -108,6 +110,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiMissingKey, setAiMissingKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
+  const [previewCardProduct, setPreviewCardProduct] = useState<Product | null>(null);
 
   // Quick add ingredient modal inside editor
   const [quickIngOpen, setQuickIngOpen] = useState(false);
@@ -556,20 +559,31 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
             </h1>
           </div>
 
-          <button
-            type="submit"
-            form="menu-calculator-form"
-            className="min-h-[44px] px-4 sm:px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition inline-flex items-center gap-2 shadow-sm shadow-emerald-600/20 whitespace-nowrap shrink-0"
-          >
-            {saveToast ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>Tersimpan</span>
-              </>
-            ) : (
-              <span>Simpan Menu</span>
-            )}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewCardProduct(draft)}
+              className="min-h-[44px] px-3 sm:px-3.5 py-2 rounded-xl border border-[#E7D8CB] bg-[#FDF8F4] text-[#5C3A21] text-xs sm:text-sm font-semibold hover:bg-[#F5EADF] transition inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Kartu HPP</span>
+            </button>
+
+            <button
+              type="submit"
+              form="menu-calculator-form"
+              className="min-h-[44px] px-4 sm:px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition inline-flex items-center gap-2 shadow-sm shadow-emerald-600/20 whitespace-nowrap"
+            >
+              {saveToast ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Tersimpan</span>
+                </>
+              ) : (
+                <span>Simpan Menu</span>
+              )}
+            </button>
+          </div>
         </div>
 
         <form
@@ -1524,6 +1538,13 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
             </div>
           </div>
         )}
+
+        <HppCardModal
+          isOpen={Boolean(previewCardProduct)}
+          product={previewCardProduct}
+          ingredientsMap={ingredientsMap}
+          onClose={() => setPreviewCardProduct(null)}
+        />
       </div>
     );
   }
@@ -1705,21 +1726,29 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <>
+                    <div className="w-full flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => openEditExisting(prod)}
-                        className="flex-1 min-h-[42px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition inline-flex items-center justify-center gap-1.5"
+                        className="flex-1 min-w-[130px] min-h-[42px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                         <span>Hitung / Simulasi</span>
                       </button>
                       <button
                         type="button"
+                        onClick={() => setPreviewCardProduct(prod)}
+                        className="min-h-[42px] px-3 rounded-xl border border-[#E7D8CB] bg-[#FDF8F4] text-[#5C3A21] text-xs font-semibold hover:bg-[#F5EADF] transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Kartu HPP</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDuplicateProduct(prod)}
                         aria-label={`Duplikat ${prod.name}`}
                         title="Duplikat menu"
-                        className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                        className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition shrink-0"
                       >
                         <Copy className="w-4 h-4" />
                       </button>
@@ -1728,11 +1757,11 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                         onClick={() => setConfirmDeleteId(prod.id)}
                         aria-label={`Hapus ${prod.name}`}
                         title="Hapus menu"
-                        className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition"
+                        className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    </>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1740,6 +1769,13 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
           })}
         </div>
       )}
+
+      <HppCardModal
+        isOpen={Boolean(previewCardProduct)}
+        product={previewCardProduct}
+        ingredientsMap={ingredientsMap}
+        onClose={() => setPreviewCardProduct(null)}
+      />
     </div>
   );
 };
